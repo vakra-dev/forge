@@ -13,6 +13,31 @@ if [ -z "$CONTEXT_DIR" ]; then
   exit 0
 fi
 
+# Remote context (optional): when the working copies live on another machine,
+# copy the files this hook shows from there, so a session starts from the
+# current state, not a stale local copy. Configured in
+# .claude/forge-remote.env:
+#   FORGE_REMOTE_SSH="ssh -i <key> user@host"
+#   FORGE_REMOTE_CONTEXT=/path/to/<project>-context
+# When the host does not answer, the local copy is shown with a warning.
+REMOTE_CONF="$WORKSPACE_DIR/.claude/forge-remote.env"
+if [ -f "$REMOTE_CONF" ]; then
+  # shellcheck disable=SC1090
+  . "$REMOTE_CONF"
+  CACHE="$WORKSPACE_DIR/.claude/forge-remote-cache/$(basename "${FORGE_REMOTE_CONTEXT%/}")/"
+  rm -rf "${CACHE%/}.tmp" && mkdir -p "${CACHE%/}.tmp"
+  REMOTE_CMD="cd '$FORGE_REMOTE_CONTEXT' && tar cf - \$( (ls RULES.md INDEX.md STATE.md BACKLOG.md LEARNINGS.jsonl; ls -t SESSIONS/*.md | head -1) 2>/dev/null )"
+  if $FORGE_REMOTE_SSH -o BatchMode=yes -o ConnectTimeout=5 "$REMOTE_CMD" </dev/null 2>/dev/null | tar xf - -C "${CACHE%/}.tmp" 2>/dev/null \
+     && [ -s "${CACHE%/}.tmp/STATE.md" ]; then
+    rm -rf "$CACHE" && mv "${CACHE%/}.tmp" "$CACHE"
+    CONTEXT_DIR="$CACHE"
+    echo "[forge] Context copied from the remote working copy ($FORGE_REMOTE_CONTEXT) at $(date -u +%H:%MZ). Read and edit it there; this copy is for this hook only."
+  else
+    rm -rf "${CACHE%/}.tmp"
+    echo "[forge] WARNING: the remote context did not answer; showing the LOCAL copy, which may be stale: $CONTEXT_DIR"
+  fi
+fi
+
 PROJECT_NAME=$(basename "$CONTEXT_DIR" | sed 's/-context$//')
 
 # Token optimization: STATE.md -> RESUME section only, BACKLOG.md -> titles only.
